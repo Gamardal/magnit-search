@@ -718,6 +718,7 @@ private fun StoresTab(
   onOpenStoreCatalog: (MagnitStore) -> Unit,
 ) {
   val keyboard = LocalSoftwareKeyboardController.current
+  var showMap by rememberSaveable { mutableStateOf(true) }
 
   Column(modifier = Modifier.fillMaxSize()) {
     Row(
@@ -765,7 +766,10 @@ private fun StoresTab(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
-      Row {
+      Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        TextButton(onClick = { showMap = !showMap }) {
+          Text(if (showMap) "Список" else "Карта")
+        }
         TextButton(onClick = { onSelectAll(true) }) { Text("Выбрать 15") }
         TextButton(onClick = { onSelectAll(false) }) { Text("Снять") }
       }
@@ -775,6 +779,13 @@ private fun StoresTab(
       Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         CircularProgressIndicator()
       }
+    } else if (showMap) {
+      StoreMapView(
+        stores = uiState.stores,
+        selectedStoreCodes = uiState.selectedStoreCodes,
+        onToggleStore = onToggleStore,
+        onOpenStoreCatalog = onOpenStoreCatalog,
+      )
     } else {
       LazyColumn(
         modifier = Modifier.fillMaxSize(),
