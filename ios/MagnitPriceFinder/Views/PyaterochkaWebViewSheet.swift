@@ -5,7 +5,9 @@ struct PyaterochkaWebViewSheet: View {
   @Environment(\.dismiss) private var dismiss
   @ObservedObject var service = PyaterochkaService.shared
   @State private var sapCode: String = PyaterochkaService.shared.sapCode
-  @State private var webView = WKWebView()
+  @State private var webViewRef: WKWebView?
+  @State private var isLoading: Bool = true
+  @State private var errorText: String?
 
   var body: some View {
     NavigationStack {
@@ -16,7 +18,7 @@ struct PyaterochkaWebViewSheet: View {
             .textInputAutocapitalization(.characters)
           Button("Магазины") {
             if let url = URL(string: "https://5ka.ru/stores/") {
-              webView.load(URLRequest(url: url))
+              webViewRef?.load(URLRequest(url: url))
             }
           }
           .buttonStyle(.bordered)
@@ -24,9 +26,24 @@ struct PyaterochkaWebViewSheet: View {
         .padding(.horizontal)
         .padding(.top, 8)
 
-        FiveKaWebViewRepresentable(webView: webView) { detectedSap in
-          sapCode = detectedSap
+        if isLoading {
+          ProgressView("Загрузка 5ka.ru...")
+            .padding(.vertical, 4)
         }
+
+        if let err = errorText {
+          Text(err)
+            .font(.caption)
+            .foregroundStyle(.red)
+            .padding(.horizontal)
+        }
+
+        FiveKaWebViewRepresentable(
+          onCreated: { webViewRef = $0 },
+          onLoadingChange: { isLoading = $0 },
+          onError: { errorText = $0 },
+          onSapDetected: { sapCode = $0 }
+        )
       }
       .navigationTitle("Вход в Пятёрочку")
       .navigationBarTitleDisplayMode(.inline)
@@ -36,7 +53,11 @@ struct PyaterochkaWebViewSheet: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button("Готово") {
-            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+            guard let wv = webViewRef else {
+              dismiss()
+              return
+            }
+            wv.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
               let fiveKaCookies = cookies.filter { $0.domain.contains("5ka.ru") }
               let header = fiveKaCookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
               Task { @MainActor in
@@ -53,25 +74,41 @@ struct PyaterochkaWebViewSheet: View {
 }
 
 private struct FiveKaWebViewRepresentable: UIViewRepresentable {
-  let webView: WKWebView
+  let onCreated: (WKWebView) -> Void
+  let onLoadingChange: (Bool) -> Void
+  let onError: (String?) -> Void
   let onSapDetected: (String) -> Void
 
   func makeCoordinator() -> Coordinator {
-    Coordinator(onSapDetected: onSapDetected)
+    Coordinator(
+      onLoadingChange: onLoadingChange,
+      onError: onError,
+      onSapDetected: onSapDetected
+    )
   }
 
   func makeUIView(context: Context) -> WKWebView {
-    webView.navigationDelegate = context.coordinator
-    if webView.url == nil, let url = URL(string: "https://5ka.ru/") {
-      webView.load(URLRequest(url: url))
+    let config = WKWebViewConfiguration()
+    config.allowsInlineMediaPlayback = true
+    let wv = WKWebView(frame: .zero, configuration: config)
+    wv.navigationDelegate = context.coordinator
+    wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1"
+    if let url = URL(string: "https://5ka.ru/") {
+      wv.load(URLRequest(url: url))
     }
-    return webView
+    DispatchQueue.main.async {
+      onCreated(wv)
+    }
+    return wv
   }
 
   func updateUIView(_ uiView: WKWebView, context: Context) {}
 
   final class Coordinator: NSObject, WKNavigationDelegate {
+    let onLoadingChange: (Bool) -> Void
+    let onError: (String?) -> Void
     let onSapDetected: (String) -> Void
+
     private lazy var customAnchors: [SecCertificate] = {
       ["russian_trusted_root_ca", "russian_trusted_sub_ca"].compactMap { name in
         guard let url = Bundle.main.url(forResource: name, withExtension: "cer"),
@@ -81,8 +118,35 @@ private struct FiveKaWebViewRepresentable: UIViewRepresentable {
       }
     }()
 
-    init(onSapDetected: @escaping (String) -> Void) {
+    init(
+      onLoadingChange: @escaping (Bool) -> Void,
+      onError: @escaping (String?) -> Void,
+      onSapDetected: @escaping (String) -> Void
+    ) {
+      self.onLoadingChange = onLoadingChange
+      self.onError = onError
       self.onSapDetected = onSapDetected
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+      Task { @MainActor in
+        onLoadingChange(true)
+        onError(nil)
+      }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+      Task { @MainActor in
+        onLoadingChange(false)
+        onError("Ошибка загрузки: \(error.localizedDescription)")
+      }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+      Task { @MainActor in
+        onLoadingChange(false)
+        onError("Не удалось открыть сайт: \(error.localizedDescription)")
+      }
     }
 
     func webView(
@@ -112,6 +176,7 @@ private struct FiveKaWebViewRepresentable: UIViewRepresentable {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+      Task { @MainActor in onLoadingChange(false) }
       let js = """
       (function(){
         try {
