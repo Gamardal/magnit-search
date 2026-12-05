@@ -1,5 +1,8 @@
 package com.magnit.pricefinder.ui.main
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -25,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddShoppingCart
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.ShoppingCart
@@ -80,8 +84,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavKey
 import coil.compose.AsyncImage
 import com.magnit.pricefinder.data.AggregatedProduct
+import com.magnit.pricefinder.data.LocationHelper
 import com.magnit.pricefinder.data.MagnitStore
 import com.magnit.pricefinder.data.ProductOffer
+import com.magnit.pricefinder.data.distanceMeters
+import com.magnit.pricefinder.data.formatDistance
 import com.magnit.pricefinder.data.formatPriceRub
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -214,6 +221,7 @@ fun MainScreen(
           uiState = uiState,
           onLocationChange = viewModel::onLocationQueryChange,
           onSearchStores = { viewModel.loadStores() },
+          onLocateNearby = viewModel::locateNearbyStores,
           onToggleStore = viewModel::toggleStoreSelection,
           onSelectAll = viewModel::selectAllStores,
           onOpenStoreCatalog = { store ->
@@ -713,12 +721,23 @@ private fun StoresTab(
   uiState: MainUiState,
   onLocationChange: (String) -> Unit,
   onSearchStores: () -> Unit,
+  onLocateNearby: () -> Unit,
   onToggleStore: (String) -> Unit,
   onSelectAll: (Boolean) -> Unit,
   onOpenStoreCatalog: (MagnitStore) -> Unit,
 ) {
+  val context = androidx.compose.ui.platform.LocalContext.current
   val keyboard = LocalSoftwareKeyboardController.current
   var showMap by rememberSaveable { mutableStateOf(true) }
+  val locationLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestMultiplePermissions(),
+  ) { result ->
+    val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+      result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+    if (granted) {
+      onLocateNearby()
+    }
+  }
 
   Column(modifier = Modifier.fillMaxSize()) {
     Row(
@@ -742,7 +761,27 @@ private fun StoresTab(
           },
         ),
       )
-      Spacer(Modifier.width(8.dp))
+      Spacer(Modifier.width(6.dp))
+      FilledTonalButton(
+        onClick = {
+          keyboard?.hide()
+          if (LocationHelper.hasLocationPermission(context)) {
+            onLocateNearby()
+          } else {
+            locationLauncher.launch(
+              arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+              ),
+            )
+          }
+        },
+        shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+      ) {
+        Icon(Icons.Rounded.MyLocation, contentDescription = "Рядом", modifier = Modifier.size(18.dp))
+      }
+      Spacer(Modifier.width(6.dp))
       Button(
         onClick = {
           keyboard?.hide()
@@ -783,6 +822,7 @@ private fun StoresTab(
       StoreMapView(
         stores = uiState.stores,
         selectedStoreCodes = uiState.selectedStoreCodes,
+        userLocation = uiState.userLocation,
         onToggleStore = onToggleStore,
         onOpenStoreCatalog = onOpenStoreCatalog,
       )
@@ -820,8 +860,13 @@ private fun StoresTab(
                     color = MaterialTheme.colorScheme.primary,
                   )
                   Spacer(Modifier.width(8.dp))
+                  val dist = uiState.userLocation?.let { (uLat, uLon) ->
+                    if (store.latitude != 0.0 && store.longitude != 0.0) {
+                      formatDistance(distanceMeters(uLat, uLon, store.latitude, store.longitude)) + " • "
+                    } else ""
+                  }.orEmpty()
                   Text(
-                    text = store.openingHours,
+                    text = "$dist${store.openingHours}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )

@@ -8,6 +8,23 @@ final class MagnitApiClient {
     return URLSession(configuration: config)
   }()
 
+  func defineCityByLocation(latitude: Double, longitude: Double) async -> String? {
+    guard let url = URL(string: "https://magnit.ru/webgate/v1/cities/define?latitude=\(latitude)&longitude=\(longitude)") else {
+      return nil
+    }
+    var req = URLRequest(url: url)
+    req.httpMethod = "GET"
+    applyMagnitHeaders(&req)
+    guard
+      let (data, response) = try? await session.data(for: req),
+      let http = response as? HTTPURLResponse,
+      (200..<300).contains(http.statusCode),
+      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let city = obj["city"] as? String, !city.isEmpty
+    else { return nil }
+    return city
+  }
+
   func searchStores(query: String, limit: Int = 30) async throws -> [MagnitStore] {
     let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
     let payload: [String: Any] = [

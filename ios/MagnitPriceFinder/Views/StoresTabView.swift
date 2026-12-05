@@ -23,6 +23,12 @@ struct StoresTabView: View {
             .textFieldStyle(.roundedBorder)
             .submitLabel(.search)
             .onSubmit { Task { await viewModel.loadStores() } }
+          Button {
+            viewModel.locateNearbyStores()
+          } label: {
+            Image(systemName: "location.fill")
+          }
+          .buttonStyle(.bordered)
           Button("Найти") {
             Task { await viewModel.loadStores() }
           }
@@ -59,6 +65,7 @@ struct StoresTabView: View {
           ZStack(alignment: .bottom) {
             Map(
               coordinateRegion: $region,
+              showsUserLocation: true,
               annotationItems: mappableStores
             ) { store in
               MapAnnotation(coordinate: CLLocationCoordinate2D(latitude: store.latitude, longitude: store.longitude)) {
@@ -85,7 +92,12 @@ struct StoresTabView: View {
               }
             }
             .onChange(of: viewModel.stores) { newStores in
-              if let first = newStores.first(where: { $0.latitude != 0 && $0.longitude != 0 }) {
+              if let userLoc = viewModel.userLocation {
+                region = MKCoordinateRegion(
+                  center: userLoc,
+                  span: MKCoordinateSpan(latitudeDelta: 0.04, longitudeDelta: 0.04)
+                )
+              } else if let first = newStores.first(where: { $0.latitude != 0 && $0.longitude != 0 }) {
                 region = MKCoordinateRegion(
                   center: CLLocationCoordinate2D(latitude: first.latitude, longitude: first.longitude),
                   span: MKCoordinateSpan(latitudeDelta: 0.08, longitudeDelta: 0.08)
@@ -137,7 +149,11 @@ struct StoresTabView: View {
                 .onTapGesture { viewModel.toggleStore(store.storeCode) }
 
               VStack(alignment: .leading, spacing: 2) {
-                Text("\(store.displayFormat) • \(store.openingHours)")
+                let dist = viewModel.userLocation.flatMap { loc -> String? in
+                  guard store.latitude != 0 || store.longitude != 0 else { return nil }
+                  return formatDistance(distanceMeters(from: loc, toLat: store.latitude, toLon: store.longitude))
+                }
+                Text("\(store.displayFormat) • \(dist != nil ? "\(dist!) • " : "")\(store.openingHours)")
                   .font(.caption.weight(.bold))
                   .foregroundStyle(.red)
                 Text(store.address)

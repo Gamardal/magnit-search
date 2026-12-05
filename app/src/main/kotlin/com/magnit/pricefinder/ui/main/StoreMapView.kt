@@ -37,6 +37,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.magnit.pricefinder.data.MagnitStore
+import com.magnit.pricefinder.data.distanceMeters
+import com.magnit.pricefinder.data.formatDistance
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
@@ -48,6 +50,7 @@ import org.osmdroid.views.overlay.Marker
 fun StoreMapView(
   stores: List<MagnitStore>,
   selectedStoreCodes: Set<String>,
+  userLocation: Pair<Double, Double>?,
   onToggleStore: (String) -> Unit,
   onOpenStoreCatalog: (MagnitStore) -> Unit,
   modifier: Modifier = Modifier,
@@ -62,6 +65,7 @@ fun StoreMapView(
 
   val selectedPin = remember(context) { createPinDrawable(context, 0xFFE60023.toInt(), true) }
   val unselectedPin = remember(context) { createPinDrawable(context, 0xFF757575.toInt(), false) }
+  val userPin = remember(context) { createPinDrawable(context, 0xFF1976D2.toInt(), true) }
 
   val mapView = remember {
     Configuration.getInstance().userAgentValue = context.packageName
@@ -83,6 +87,15 @@ fun StoreMapView(
       modifier = Modifier.fillMaxSize(),
       update = { map ->
         map.overlays.clear()
+        userLocation?.let { (uLat, uLon) ->
+          val userMarker = Marker(map).apply {
+            position = GeoPoint(uLat, uLon)
+            title = "Вы здесь"
+            icon = userPin
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+          }
+          map.overlays.add(userMarker)
+        }
         validStores.forEach { store ->
           val isSelected = store.storeCode in selectedStoreCodes
           val marker = Marker(map).apply {
@@ -100,10 +113,13 @@ fun StoreMapView(
           map.overlays.add(marker)
         }
 
-        val currentKey = validStores.joinToString(",") { it.storeCode }
-        if (validStores.isNotEmpty() && currentKey != lastCenteredKey) {
+        val currentKey = validStores.joinToString(",") { it.storeCode } + "|${userLocation?.first},${userLocation?.second}"
+        if ((validStores.isNotEmpty() || userLocation != null) && currentKey != lastCenteredKey) {
           lastCenteredKey = currentKey
-          if (validStores.size == 1) {
+          if (userLocation != null) {
+            map.controller.setZoom(14.0)
+            map.controller.setCenter(GeoPoint(userLocation.first, userLocation.second))
+          } else if (validStores.size == 1) {
             val s = validStores.first()
             map.controller.setZoom(15.0)
             map.controller.setCenter(GeoPoint(s.latitude, s.longitude))
@@ -142,8 +158,11 @@ fun StoreMapView(
               fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.primary,
             )
+            val distText = userLocation?.let { (uLat, uLon) ->
+              formatDistance(distanceMeters(uLat, uLon, store.latitude, store.longitude)) + " • "
+            }.orEmpty()
             Text(
-              text = store.openingHours,
+              text = "$distText${store.openingHours}",
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

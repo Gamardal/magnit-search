@@ -6,10 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.magnit.pricefinder.data.AggregatedProduct
 import com.magnit.pricefinder.data.CartItem
 import com.magnit.pricefinder.data.CartRepository
+import com.magnit.pricefinder.data.LocationHelper
 import com.magnit.pricefinder.data.MagnitApiClient
 import com.magnit.pricefinder.data.MagnitStore
 import com.magnit.pricefinder.data.ProductOffer
 import com.magnit.pricefinder.data.StockStatus
+import com.magnit.pricefinder.data.distanceMeters
 import com.magnit.pricefinder.notifications.NotificationHelper
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -34,6 +36,7 @@ data class MainUiState(
   val hasSearched: Boolean = false,
   val isCheckingCartStock: Boolean = false,
   val cartStatusMessage: String? = null,
+  val userLocation: Pair<Double, Double>? = null,
 ) {
   val activeStores: List<MagnitStore>
     get() = when {
@@ -83,13 +86,22 @@ class MainScreenViewModel(
       }
       api.searchStores(cleanQuery, limit = 30)
         .onSuccess { list ->
-          val defaultSelected = list.take(10).map { it.storeCode }.toSet()
+          val userLoc = _uiState.value.userLocation
+          val sorted = if (userLoc != null) {
+            list.sortedBy { s ->
+              if (s.latitude == 0.0 && s.longitude == 0.0) Double.MAX_VALUE
+              else distanceMeters(userLoc.first, userLoc.second, s.latitude, s.longitude)
+            }
+          } else {
+            list
+          }
+          val defaultSelected = sorted.take(10).map { it.storeCode }.toSet()
           _uiState.update {
             it.copy(
-              stores = list,
+              stores = sorted,
               selectedStoreCodes = defaultSelected,
               isLoadingStores = false,
-              errorMessage = if (list.isEmpty()) "Магазины по запросу «$cleanQuery» не найдены" else null,
+              errorMessage = if (sorted.isEmpty()) "Магазины по запросу «$cleanQuery» не найдены" else null,
             )
           }
         }
@@ -292,5 +304,24 @@ class MainScreenViewModel(
   fun leaveFamilyRoom() {
     cartRepository.leaveFamilyRoom()
     _uiState.update { it.copy(cartStatusMessage = "Вы вышли из семейной комнаты") }
+  }
+
+  fun locateNearbyStores() {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isLoadingStores = true, errorMessage = null) }
+      val loc = LocationHelper.getCurrentLocation(getApplication())
+      if (loc == null) {
+        _uiState.update {
+          it.copy(
+            isLoadingStores = false,
+            errorMessage = "Не удалось определить геопозицию. Включите GPS и разрешите доступ.",
+          )
+        }
+        return@launch
+      }
+      _uiState.update { it.copy(userLocation = loc) }
+      val city = api.defineCityByLocation(loc.first, loc.second).getOrElse { _uiState.value.locationQuery }
+      loadStores(city)
+    }
   }
 }

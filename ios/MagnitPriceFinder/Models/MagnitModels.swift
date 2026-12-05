@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 
 struct MagnitStore: Identifiable, Hashable, Codable {
@@ -101,4 +102,17 @@ func formatPriceRub(_ kopecks: Int64) -> String {
   formatter.minimumFractionDigits = (kopecks % 100 == 0) ? 0 : 2
   formatter.maximumFractionDigits = 2
   return "\(formatter.string(from: NSNumber(value: rubles)) ?? "\(rubles)") ₽"
+}
+
+func distanceMeters(from: CLLocationCoordinate2D, toLat: Double, toLon: Double) -> Double {
+  let a = CLLocation(latitude: from.latitude, longitude: from.longitude)
+  let b = CLLocation(latitude: toLat, longitude: toLon)
+  return a.distance(from: b)
+}
+
+func formatDistance(_ meters: Double) -> String {
+  if meters < 1000 {
+    return "\(Int(meters)) м"
+  }
+  return String(format: "%.1f км", meters / 1000.0)
 }

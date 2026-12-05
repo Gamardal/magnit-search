@@ -24,6 +24,29 @@ class MagnitApiClient {
 
   private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
+  suspend fun defineCityByLocation(latitude: Double, longitude: Double): Result<String> =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        val url = "https://magnit.ru/webgate/v1/cities/define?latitude=$latitude&longitude=$longitude"
+        val request = Request.Builder()
+          .url(url)
+          .get()
+          .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+          .header("Accept", "application/json")
+          .header("x-platform-version", "Web")
+          .header("x-app-version", "2026.12.4-16.51")
+          .header("x-client-name", "magnit")
+          .build()
+
+        client.newCall(request).execute().use { response ->
+          val text = response.body?.string().orEmpty()
+          if (!response.isSuccessful) error("HTTP ${response.code}")
+          val obj = JSONObject(text)
+          obj.optString("city").takeIf { it.isNotBlank() } ?: "Москва"
+        }
+      }
+    }
+
   suspend fun searchStores(query: String, limit: Int = 30): Result<List<MagnitStore>> =
     withContext(Dispatchers.IO) {
       runCatching {

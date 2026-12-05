@@ -1,7 +1,8 @@
+import CoreLocation
 import Foundation
 
 @MainActor
-final class AppViewModel: ObservableObject {
+final class AppViewModel: NSObject, ObservableObject, CLLocationManagerDelegate {
   @Published var locationQuery: String = "Москва"
   @Published var productQuery: String = ""
   @Published var stores: [MagnitStore] = []
@@ -13,8 +14,11 @@ final class AppViewModel: ObservableObject {
   @Published var selectedProduct: AggregatedProduct?
   @Published var errorMessage: String?
   @Published var hasSearched: Bool = false
+  @Published var userLocation: CLLocationCoordinate2D?
 
   private let api = MagnitApiClient()
+  private let locationManager = CLLocationManager()
+  private var pendingLocateRequest = false
 
   var activeStores: [MagnitStore] {
     if let single = singleStoreFilter { return [single] }
@@ -24,8 +28,53 @@ final class AppViewModel: ObservableObject {
     return Array(stores.prefix(10))
   }
 
-  init() {
+  override init() {
+    super.init()
+    locationManager.delegate = self
+    locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
     Task { await loadStores("Москва") }
+  }
+
+  func locateNearbyStores() {
+    let status = locationManager.authorizationStatus
+    switch status {
+    case .notDetermined:
+      pendingLocateRequest = true
+      locationManager.requestWhenInUseAuthorization()
+    case .authorizedWhenInUse, .authorizedAlways:
+      isLoadingStores = true
+      pendingLocateRequest = true
+      locationManager.requestLocation()
+    default:
+      errorMessage = "Разрешите доступ к геолокации в настройках iPhone"
+    }
+  }
+
+  nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+    Task { @MainActor in
+      if pendingLocateRequest && (manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways) {
+        isLoadingStores = true
+        manager.requestLocation()
+      }
+    }
+  }
+
+  nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    guard let loc = locations.last else { return }
+    Task { @MainActor in
+      pendingLocateRequest = false
+      userLocation = loc.coordinate
+      let city = await api.defineCityByLocation(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude)
+      await loadStores(city ?? locationQuery)
+    }
+  }
+
+  nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+    Task { @MainActor in
+      pendingLocateRequest = false
+      isLoadingStores = false
+      errorMessage = "Не удалось определить геопозицию: \(error.localizedDescription)"
+    }
   }
 
   func loadStores(_ query: String? = nil) async {
@@ -38,7 +87,14 @@ final class AppViewModel: ObservableObject {
     defer { isLoadingStores = false }
 
     do {
-      let list = try await api.searchStores(query: target, limit: 30)
+      var list = try await api.searchStores(query: target, limit: 30)
+      if let userLoc = userLocation {
+        list.sort { a, b in
+          let da = (a.latitude == 0 && a.longitude == 0) ? Double.greatestFiniteMagnitude : distanceMeters(from: userLoc, toLat: a.latitude, toLon: a.longitude)
+          let db = (b.latitude == 0 && b.longitude == 0) ? Double.greatestFiniteMagnitude : distanceMeters(from: userLoc, toLat: b.latitude, toLon: b.longitude)
+          return da < db
+        }
+      }
       stores = list
       selectedStoreCodes = Set(list.prefix(10).map(\.storeCode))
       if list.isEmpty {
