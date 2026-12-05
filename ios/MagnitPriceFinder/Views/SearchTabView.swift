@@ -8,105 +8,176 @@ struct SearchTabView: View {
   @State private var tempLocation = ""
 
   private let quickTerms = ["Молоко", "Сыр", "Хлеб", "Кофе", "Яйца", "Масло", "Шоколад"]
+  private let magnitRed = Color(red: 0.90, green: 0.0, blue: 0.14)
 
   var body: some View {
     NavigationStack {
-      VStack(spacing: 0) {
-        VStack(spacing: 8) {
-          HStack {
-            TextField("Найти товар (молоко, сыр...)", text: $viewModel.productQuery)
-              .textFieldStyle(.roundedBorder)
-              .submitLabel(.search)
-              .onSubmit { Task { await viewModel.searchProducts() } }
-            Button("Найти") {
-              Task { await viewModel.searchProducts() }
-            }
-            .buttonStyle(.borderedProminent)
-          }
+      ZStack {
+        Color(.systemGroupedBackground).ignoresSafeArea()
 
-          ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-              ForEach(quickTerms, id: \.self) { term in
-                Button(term) {
-                  Task { await viewModel.searchProducts(term) }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-              }
-            }
-          }
-
-          HStack {
-            if let single = viewModel.singleStoreFilter {
-              Text("Только: \(single.shortAddress)")
-                .font(.caption)
-                .foregroundStyle(.red)
-                .lineLimit(1)
-              Spacer()
-              Button("Все магазины") { viewModel.singleStoreFilter = nil }
-                .font(.caption)
-            } else {
-              Text("Магазинов для поиска: \(viewModel.activeStores.count)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-              Spacer()
-              Button("Выбрать") { selectedTab = 1 }
-                .font(.caption)
-            }
-          }
-        }
-        .padding()
-
-        if viewModel.isSearchingProducts || viewModel.isLoadingStores {
-          ProgressView()
-            .padding(.bottom, 8)
-        }
-
-        if let err = viewModel.errorMessage {
-          Text(err)
-            .font(.subheadline)
-            .foregroundStyle(.red)
-            .padding(.horizontal)
-        }
-
-        if viewModel.products.isEmpty && !viewModel.isSearchingProducts {
-          Spacer()
+        VStack(spacing: 0) {
+          // Search & Filters Header
           VStack(spacing: 10) {
-            Image(systemName: "bag")
-              .font(.system(size: 48))
-              .foregroundStyle(.red.opacity(0.6))
-            Text("Сравните цены в магазинах Магнит")
-              .font(.headline)
-            Text("Введите название товара — приложение проверит наличие и цены сразу по выбранным магазинам.")
-              .font(.subheadline)
-              .foregroundStyle(.secondary)
-              .multilineTextAlignment(.center)
-              .padding(.horizontal, 32)
-          }
-          Spacer()
-        } else {
-          List(viewModel.products) { product in
-            ProductRowView(product: product, totalStores: viewModel.activeStores.count) {
-              if let best = product.offers.first {
-                cartStore.addOffer(best)
+            HStack(spacing: 8) {
+              HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                  .foregroundStyle(.secondary)
+                TextField("Найти товар (молоко, сыр...)", text: $viewModel.productQuery)
+                  .submitLabel(.search)
+                  .onSubmit { Task { await viewModel.searchProducts() } }
+                if !viewModel.productQuery.isEmpty {
+                  Button {
+                    viewModel.productQuery = ""
+                  } label: {
+                    Image(systemName: "xmark.circle.fill")
+                      .foregroundStyle(.secondary)
+                  }
+                }
+              }
+              .padding(.horizontal, 12)
+              .padding(.vertical, 10)
+              .background(Color(.secondarySystemGroupedBackground))
+              .clipShape(RoundedRectangle(cornerRadius: 12))
+
+              Button {
+                Task { await viewModel.searchProducts() }
+              } label: {
+                Text("Найти")
+                  .font(.subheadline.weight(.semibold))
+                  .padding(.horizontal, 14)
+                  .padding(.vertical, 10)
+              }
+              .background(magnitRed)
+              .foregroundStyle(.white)
+              .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+              HStack(spacing: 8) {
+                ForEach(quickTerms, id: \.self) { term in
+                  Button {
+                    Task { await viewModel.searchProducts(term) }
+                  } label: {
+                    Text(term)
+                      .font(.caption.weight(.medium))
+                      .padding(.horizontal, 12)
+                      .padding(.vertical, 6)
+                      .background(
+                        viewModel.productQuery.caseInsensitiveCompare(term) == .orderedSame
+                        ? magnitRed.opacity(0.15)
+                        : Color(.secondarySystemGroupedBackground)
+                      )
+                      .foregroundStyle(
+                        viewModel.productQuery.caseInsensitiveCompare(term) == .orderedSame
+                        ? magnitRed
+                        : .primary
+                      )
+                      .clipShape(Capsule())
+                  }
+                }
               }
             }
-            .contentShape(Rectangle())
-            .onTapGesture {
-              viewModel.selectedProduct = product
+
+            HStack {
+              if let single = viewModel.singleStoreFilter {
+                Label("Только: \(single.shortAddress)", systemImage: "storefront.fill")
+                  .font(.caption.weight(.medium))
+                  .foregroundStyle(magnitRed)
+                  .lineLimit(1)
+                Spacer()
+                Button("Все магазины") { viewModel.singleStoreFilter = nil }
+                  .font(.caption.weight(.semibold))
+              } else {
+                Label("Магазинов для поиска: \(viewModel.activeStores.count)", systemImage: "mappin.and.ellipse")
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+                Spacer()
+                Button("Выбрать") { selectedTab = 1 }
+                  .font(.caption.weight(.semibold))
+                  .foregroundStyle(magnitRed)
+              }
             }
           }
-          .listStyle(.plain)
+          .padding(.horizontal)
+          .padding(.top, 8)
+          .padding(.bottom, 10)
+
+          if viewModel.isSearchingProducts || viewModel.isLoadingStores {
+            ProgressView()
+              .tint(magnitRed)
+              .padding(.vertical, 8)
+          }
+
+          if let err = viewModel.errorMessage {
+            Text(err)
+              .font(.caption)
+              .foregroundStyle(.red)
+              .padding(10)
+              .frame(maxWidth: .infinity)
+              .background(Color.red.opacity(0.1))
+              .clipShape(RoundedRectangle(cornerRadius: 10))
+              .padding(.horizontal)
+              .padding(.bottom, 6)
+          }
+
+          if viewModel.products.isEmpty && !viewModel.isSearchingProducts {
+            Spacer()
+            VStack(spacing: 12) {
+              Image(systemName: "bag.fill")
+                .font(.system(size: 48))
+                .foregroundStyle(magnitRed.opacity(0.75))
+              Text("Сравните цены в Магните")
+                .font(.title3.weight(.semibold))
+              Text("Введите название товара или выберите тег выше — покажем, где дешевле и где есть в наличии.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+            }
+            Spacer()
+          } else {
+            ScrollView {
+              LazyVStack(spacing: 10) {
+                ForEach(viewModel.products) { product in
+                  ProductCardView(
+                    product: product,
+                    totalStores: viewModel.activeStores.count,
+                    magnitRed: magnitRed
+                  ) {
+                    if let best = product.offers.first {
+                      cartStore.addOffer(best)
+                    }
+                  }
+                  .onTapGesture {
+                    viewModel.selectedProduct = product
+                  }
+                }
+              }
+              .padding(.horizontal)
+              .padding(.vertical, 6)
+            }
+          }
         }
       }
       .navigationTitle("Магнит Поиск")
+      .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
           Button {
             tempLocation = viewModel.locationQuery
             showLocationAlert = true
           } label: {
-            Label(viewModel.locationQuery, systemImage: "location.fill")
+            HStack(spacing: 4) {
+              Image(systemName: "location.fill")
+                .font(.caption)
+              Text(viewModel.locationQuery)
+                .font(.caption.weight(.semibold))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(magnitRed.opacity(0.12))
+            .foregroundStyle(magnitRed)
+            .clipShape(Capsule())
           }
         }
       }
@@ -118,15 +189,16 @@ struct SearchTabView: View {
         Button("Отмена", role: .cancel) {}
       }
       .sheet(item: $viewModel.selectedProduct) { product in
-        ProductOffersSheet(product: product)
+        ProductOffersSheet(product: product, magnitRed: magnitRed)
       }
     }
   }
 }
 
-private struct ProductRowView: View {
+private struct ProductCardView: View {
   let product: AggregatedProduct
   let totalStores: Int
+  let magnitRed: Color
   let onAddCheapest: () -> Void
 
   var priceText: String {
@@ -143,19 +215,34 @@ private struct ProductRowView: View {
       } placeholder: {
         Color(.systemGray6)
       }
-      .frame(width: 64, height: 64)
-      .clipShape(RoundedRectangle(cornerRadius: 10))
+      .frame(width: 72, height: 72)
+      .background(Color(.systemGray6))
+      .clipShape(RoundedRectangle(cornerRadius: 12))
 
-      VStack(alignment: .leading, spacing: 4) {
+      VStack(alignment: .leading, spacing: 5) {
         Text(product.name)
           .font(.subheadline.weight(.semibold))
           .lineLimit(2)
-        Text(priceText)
-          .font(.headline)
-          .foregroundStyle(.red)
-        Text("В наличии в \(product.storeCount) из \(totalStores) магаз.")
-          .font(.caption)
-          .foregroundStyle(.green)
+
+        HStack(spacing: 6) {
+          Text(priceText)
+            .font(.headline.weight(.bold))
+            .foregroundStyle(magnitRed)
+          if product.hasPromo {
+            Text("Акция")
+              .font(.caption2.weight(.bold))
+              .padding(.horizontal, 6)
+              .padding(.vertical, 2)
+              .background(magnitRed.opacity(0.14))
+              .foregroundStyle(magnitRed)
+              .clipShape(RoundedRectangle(cornerRadius: 5))
+          }
+        }
+
+        Text("В наличии в \(product.storeCount) из \(totalStores) маг.")
+          .font(.caption.weight(.medium))
+          .foregroundStyle(Color(red: 0.12, green: 0.55, blue: 0.22))
+
         if let cheapest = product.offers.first {
           Text("Дешевле всего: \(cheapest.store.shortAddress)")
             .font(.caption2)
@@ -168,54 +255,107 @@ private struct ProductRowView: View {
 
       Button(action: onAddCheapest) {
         Image(systemName: "cart.badge.plus")
-          .font(.title3)
+          .font(.body.weight(.semibold))
+          .foregroundStyle(.white)
+          .frame(width: 38, height: 38)
+          .background(magnitRed)
+          .clipShape(Circle())
       }
-      .buttonStyle(.borderless)
     }
-    .padding(.vertical, 4)
+    .padding(12)
+    .background(Color(.secondarySystemGroupedBackground))
+    .clipShape(RoundedRectangle(cornerRadius: 16))
+    .shadow(color: .black.opacity(0.05), radius: 4, y: 2)
   }
 }
 
 private struct ProductOffersSheet: View {
   @EnvironmentObject var cartStore: CartStore
+  @Environment(\.dismiss) private var dismiss
   let product: AggregatedProduct
+  let magnitRed: Color
 
   var body: some View {
     NavigationStack {
-      List(product.offers) { offer in
-        HStack {
-          VStack(alignment: .leading, spacing: 3) {
-            Text("\(offer.store.displayFormat) • \(offer.store.openingHours)")
-              .font(.caption.weight(.bold))
-              .foregroundStyle(.red)
-            Text(offer.store.address)
-              .font(.subheadline)
-            Text(offer.quantity > 0 ? "В наличии: \(offer.quantity) шт." : "В наличии")
-              .font(.caption)
-              .foregroundStyle(.green)
-          }
-          Spacer()
-          VStack(alignment: .trailing) {
-            Text(formatPriceRub(offer.priceKopecks))
-              .font(.headline)
-            if let old = offer.oldPriceKopecks {
-              Text(formatPriceRub(old))
+      ScrollView {
+        VStack(spacing: 10) {
+          HStack(spacing: 12) {
+            AsyncImage(url: product.imageUrl.flatMap(URL.init)) { img in
+              img.resizable().scaledToFit()
+            } placeholder: {
+              Color(.systemGray6)
+            }
+            .frame(width: 64, height: 64)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            VStack(alignment: .leading, spacing: 4) {
+              Text(product.name)
+                .font(.headline)
+              Text("Найдено в \(product.storeCount) магазинах (сначала дешевле)")
                 .font(.caption)
-                .strikethrough()
                 .foregroundStyle(.secondary)
             }
+            Spacer()
           }
-          Button {
-            cartStore.addOffer(offer)
-          } label: {
-            Image(systemName: "cart.badge.plus")
+          .padding()
+          .background(Color(.secondarySystemGroupedBackground))
+          .clipShape(RoundedRectangle(cornerRadius: 14))
+
+          ForEach(product.offers) { offer in
+            let isCheapest = offer.priceKopecks == product.minPriceKopecks
+            HStack {
+              VStack(alignment: .leading, spacing: 4) {
+                Text("\(offer.store.displayFormat) • \(offer.store.openingHours)")
+                  .font(.caption.weight(.bold))
+                  .foregroundStyle(magnitRed)
+                Text(offer.store.address)
+                  .font(.subheadline)
+                Text(offer.quantity > 0 ? "В наличии: \(offer.quantity) шт." : "В наличии")
+                  .font(.caption)
+                  .foregroundStyle(Color(red: 0.12, green: 0.55, blue: 0.22))
+              }
+              Spacer()
+              VStack(alignment: .trailing, spacing: 2) {
+                Text(formatPriceRub(offer.priceKopecks))
+                  .font(.headline.weight(.bold))
+                  .foregroundStyle(isCheapest ? magnitRed : .primary)
+                if let old = offer.oldPriceKopecks {
+                  Text(formatPriceRub(old))
+                    .font(.caption)
+                    .strikethrough()
+                    .foregroundStyle(.secondary)
+                }
+              }
+              Button {
+                cartStore.addOffer(offer)
+              } label: {
+                Image(systemName: "cart.badge.plus")
+                  .foregroundStyle(.white)
+                  .frame(width: 34, height: 34)
+                  .background(magnitRed)
+                  .clipShape(Circle())
+              }
+              .padding(.leading, 6)
+            }
+            .padding(12)
+            .background(isCheapest ? magnitRed.opacity(0.08) : Color(.secondarySystemGroupedBackground))
+            .overlay(
+              RoundedRectangle(cornerRadius: 14)
+                .stroke(isCheapest ? magnitRed.opacity(0.35) : Color.clear, lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 14))
           }
-          .buttonStyle(.borderless)
-          .padding(.leading, 8)
+        }
+        .padding()
+      }
+      .background(Color(.systemGroupedBackground))
+      .navigationTitle("Где купить")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("Готово") { dismiss() }
         }
       }
-      .navigationTitle(product.name)
-      .navigationBarTitleDisplayMode(.inline)
     }
   }
 }
