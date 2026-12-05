@@ -1,0 +1,35 @@
+name: MagnitPriceFinder
+options:
+  bundleIdPrefix: com.magnit
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  Firebase:
+    url: https://github.com/firebase/firebase-ios-sdk
+    from: "11.0.0"
+targets:
+  MagnitPriceFinder:
+    type: application
+    platform: iOS
+    sources:
+      - path: MagnitPriceFinder
+    info:
+      path: MagnitPriceFinder/Info.plist
+      properties:
+        CFBundleDisplayName: Магнит Поиск
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        CFBundleURLTypes:
+          - CFBundleURLName: com.magnit.pricefinder
+            CFBundleURLSchemes:
+              - magnitcart
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.magnit.pricefinder
+        SWIFT_VERSION: "5.9"
+    dependencies:
+      - package: Firebase
+        product: FirebaseFirestore
+      - package: Firebase
+        product: FirebaseAuth
