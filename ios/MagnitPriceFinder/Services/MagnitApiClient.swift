@@ -1,11 +1,12 @@
 import Foundation
 
 final class MagnitApiClient {
-  private let session: URLSession = {
+  private let trustDelegate = RussianTrustDelegate()
+  private lazy var session: URLSession = {
     let config = URLSessionConfiguration.default
     config.timeoutIntervalForRequest = 15
     config.timeoutIntervalForResource = 25
-    return URLSession(configuration: config)
+    return URLSession(configuration: config, delegate: trustDelegate, delegateQueue: nil)
   }()
 
   func defineCityByLocation(latitude: Double, longitude: Double) async -> String? {
@@ -227,5 +228,47 @@ final class MagnitApiClient {
       }
     }
     return "Уточняйте в магазине"
+  }
+}
+
+private final class RussianTrustDelegate: NSObject, URLSessionDelegate {
+  private lazy var customAnchors: [SecCertificate] = {
+    ["russian_trusted_root_ca", "russian_trusted_sub_ca"].compactMap { name in
+      guard
+        let url = Bundle.main.url(forResource: name, withExtension: "cer"),
+        let data = try? Data(contentsOf: url)
+      else { return nil }
+      return SecCertificateCreateWithData(nil, data as CFData)
+    }
+  }()
+
+  func urlSession(
+    _ session: URLSession,
+    didReceive challenge: URLAuthenticationChallenge,
+    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+  ) {
+    guard
+      challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+      let serverTrust = challenge.protectionSpace.serverTrust
+    else {
+      completionHandler(.performDefaultHandling, nil)
+      return
+    }
+
+    if SecTrustEvaluateWithError(serverTrust, nil) {
+      completionHandler(.useCredential, URLCredential(trust: serverTrust))
+      return
+    }
+
+    if !customAnchors.isEmpty {
+      SecTrustSetAnchorCertificates(serverTrust, customAnchors as CFArray)
+      SecTrustSetAnchorCertificatesOnly(serverTrust, false)
+      if SecTrustEvaluateWithError(serverTrust, nil) {
+        completionHandler(.useCredential, URLCredential(trust: serverTrust))
+        return
+      }
+    }
+
+    completionHandler(.performDefaultHandling, nil)
   }
 }
