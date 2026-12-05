@@ -3,10 +3,8 @@ import SwiftUI
 struct SearchTabView: View {
   @EnvironmentObject var viewModel: AppViewModel
   @EnvironmentObject var cartStore: CartStore
-  @ObservedObject private var fiveKaService = PyaterochkaService.shared
   @Binding var selectedTab: Int
   @State private var showLocationAlert = false
-  @State private var showFiveKaLogin = false
   @State private var tempLocation = ""
 
   private let quickTerms = ["Молоко", "Сыр", "Хлеб", "Кофе", "Яйца", "Масло", "Шоколад"]
@@ -94,11 +92,6 @@ struct SearchTabView: View {
                   .font(.caption)
                   .foregroundStyle(.secondary)
                 Spacer()
-                Button(fiveKaService.isConnected ? "5ка ✓" : "5ка: Войти") {
-                  showFiveKaLogin = true
-                }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(fiveKaService.isConnected ? Color.green : magnitRed)
                 Button("Выбрать") { selectedTab = 1 }
                   .font(.caption.weight(.semibold))
                   .foregroundStyle(magnitRed)
@@ -197,9 +190,6 @@ struct SearchTabView: View {
       }
       .sheet(item: $viewModel.selectedProduct) { product in
         ProductOffersSheet(product: product, magnitRed: magnitRed)
-      }
-      .sheet(isPresented: $showFiveKaLogin) {
-        PyaterochkaWebViewSheet()
       }
     }
   }

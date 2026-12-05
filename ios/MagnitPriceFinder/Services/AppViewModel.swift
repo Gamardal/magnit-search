@@ -134,9 +134,7 @@ final class AppViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
     hasSearched = true
     defer { isSearchingProducts = false }
 
-    async let magnitTask = api.searchAcrossStores(term: term, stores: targets, limitPerStore: 20)
-    async let fiveKaTask = PyaterochkaService.shared.searchProducts(term: term, limit: 15)
-    let results = await magnitTask + fiveKaTask
+    let results = await api.searchAcrossStores(term: term, stores: targets, limitPerStore: 20)
     products = results
     if results.isEmpty {
       errorMessage = "По запросу «\(term)» ничего не найдено в выбранных магазинах"
