@@ -84,7 +84,7 @@ class MainScreenViewModel(
           singleStoreFilter = null,
         )
       }
-      api.searchStores(cleanQuery, limit = 30)
+      api.searchStores(cleanQuery, limit = 60)
         .onSuccess { list ->
           val userLoc = _uiState.value.userLocation
           val sorted = if (userLoc != null) {

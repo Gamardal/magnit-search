@@ -30,15 +30,25 @@ struct StoreMKMapView: UIViewRepresentable {
     let selectedKey = selectedStoreCodes.sorted().joined(separator: ",")
     let userKey = userLocation.map { "\($0.latitude),\($0.longitude)" } ?? ""
 
-    if context.coordinator.lastStoresKey != storesKey || context.coordinator.lastSelectedKey != selectedKey {
+    if context.coordinator.lastStoresKey != storesKey {
       context.coordinator.lastStoresKey = storesKey
-      context.coordinator.lastSelectedKey = selectedKey
-
       let existing = mapView.annotations.filter { !($0 is MKUserLocation) }
       mapView.removeAnnotations(existing)
-
       let annotations = validStores.map { StoreAnnotation(store: $0) }
       mapView.addAnnotations(annotations)
+    }
+
+    if context.coordinator.lastSelectedKey != selectedKey {
+      context.coordinator.lastSelectedKey = selectedKey
+      for annotation in mapView.annotations {
+        guard let storeAnn = annotation as? StoreAnnotation,
+              let markerView = mapView.view(for: storeAnn) as? MKMarkerAnnotationView
+        else { continue }
+        let isSelected = selectedStoreCodes.contains(storeAnn.store.storeCode)
+        markerView.markerTintColor = isSelected ? UIColor(red: 0.90, green: 0.0, blue: 0.14, alpha: 1.0) : UIColor.systemGray
+        markerView.glyphImage = UIImage(systemName: isSelected ? "checkmark" : "cart")
+        markerView.displayPriority = isSelected ? .required : .defaultHigh
+      }
     }
 
     let cameraKey = "\(storesKey)|\(userKey)"

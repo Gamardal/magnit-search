@@ -87,7 +87,7 @@ final class AppViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
     defer { isLoadingStores = false }
 
     do {
-      var list = try await api.searchStores(query: target, limit: 30)
+      var list = try await api.searchStores(query: target, limit: 60)
       if let userLoc = userLocation {
         list.sort { a, b in
           let da = (a.latitude == 0 && a.longitude == 0) ? Double.greatestFiniteMagnitude : distanceMeters(from: userLoc, toLat: a.latitude, toLon: a.longitude)
