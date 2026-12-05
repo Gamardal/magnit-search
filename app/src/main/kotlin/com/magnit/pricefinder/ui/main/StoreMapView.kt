@@ -1,10 +1,12 @@
 package com.magnit.pricefinder.ui.main
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,27 +26,45 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.magnit.pricefinder.data.MagnitStore
 import com.magnit.pricefinder.data.distanceMeters
 import com.magnit.pricefinder.data.formatDistance
 import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.tileprovider.tilesource.XYTileSource
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
+
+private val CartoVoyagerTiles = XYTileSource(
+  "CartoVoyager",
+  0,
+  19,
+  256,
+  ".png",
+  arrayOf(
+    "https://a.basemaps.cartocdn.com/rastertiles/voyager/",
+    "https://b.basemaps.cartocdn.com/rastertiles/voyager/",
+    "https://c.basemaps.cartocdn.com/rastertiles/voyager/",
+  ),
+)
 
 @Composable
 fun StoreMapView(
@@ -56,8 +76,14 @@ fun StoreMapView(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
   var focusedStore by remember(stores) { mutableStateOf<MagnitStore?>(null) }
-  var lastCenteredKey by remember { mutableStateOf("") }
+  var lastStoresKey by remember { mutableStateOf("") }
+  var lastCameraKey by remember { mutableStateOf("") }
+  var lastSelectedKey by remember { mutableStateOf("") }
+  val markerMap = remember { mutableMapOf<String, Marker>() }
+
+  val currentOnToggle by rememberUpdatedState(onToggleStore)
 
   val validStores = remember(stores) {
     stores.filter { it.latitude != 0.0 && it.longitude != 0.0 }
@@ -68,17 +94,33 @@ fun StoreMapView(
   val userPin = remember(context) { createPinDrawable(context, 0xFF1976D2.toInt(), true) }
 
   val mapView = remember {
+    Configuration.getInstance().load(
+      context.applicationContext,
+      context.applicationContext.getSharedPreferences("osmdroid", Context.MODE_PRIVATE),
+    )
     Configuration.getInstance().userAgentValue = context.packageName
     MapView(context).apply {
-      setTileSource(TileSourceFactory.MAPNIK)
+      setTileSource(CartoVoyagerTiles)
       setMultiTouchControls(true)
+      isTilesScaledToDpi = true
       controller.setZoom(12.0)
       controller.setCenter(GeoPoint(55.7558, 37.6173))
     }
   }
 
-  DisposableEffect(mapView) {
-    onDispose { mapView.onDetach() }
+  DisposableEffect(lifecycleOwner, mapView) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_RESUME -> mapView.onResume()
+        Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+      mapView.onDetach()
+    }
   }
 
   Box(modifier = modifier.fillMaxSize()) {
@@ -86,36 +128,54 @@ fun StoreMapView(
       factory = { mapView },
       modifier = Modifier.fillMaxSize(),
       update = { map ->
-        map.overlays.clear()
-        userLocation?.let { (uLat, uLon) ->
-          val userMarker = Marker(map).apply {
-            position = GeoPoint(uLat, uLon)
-            title = "Вы здесь"
-            icon = userPin
-            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-          }
-          map.overlays.add(userMarker)
-        }
-        validStores.forEach { store ->
-          val isSelected = store.storeCode in selectedStoreCodes
-          val marker = Marker(map).apply {
-            position = GeoPoint(store.latitude, store.longitude)
-            title = store.displayFormat
-            snippet = store.shortAddress
-            icon = if (isSelected) selectedPin else unselectedPin
-            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-            setOnMarkerClickListener { _, _ ->
-              focusedStore = store
-              onToggleStore(store.storeCode)
-              true
+        val storesKey = validStores.joinToString(",") { it.storeCode }
+        val selectedKey = selectedStoreCodes.sorted().joinToString(",")
+        val cameraKey = "$storesKey|${userLocation?.first},${userLocation?.second}"
+
+        if (storesKey != lastStoresKey) {
+          lastStoresKey = storesKey
+          map.overlays.clear()
+          markerMap.clear()
+
+          userLocation?.let { (uLat, uLon) ->
+            val userMarker = Marker(map).apply {
+              position = GeoPoint(uLat, uLon)
+              title = "Вы здесь"
+              icon = userPin
+              setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
             }
+            map.overlays.add(userMarker)
           }
-          map.overlays.add(marker)
+
+          validStores.forEach { store ->
+            val isSelected = store.storeCode in selectedStoreCodes
+            val marker = Marker(map).apply {
+              position = GeoPoint(store.latitude, store.longitude)
+              title = store.displayFormat
+              snippet = store.shortAddress
+              icon = if (isSelected) selectedPin else unselectedPin
+              setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+              setOnMarkerClickListener { _, _ ->
+                focusedStore = store
+                currentOnToggle(store.storeCode)
+                true
+              }
+            }
+            markerMap[store.storeCode] = marker
+            map.overlays.add(marker)
+          }
+          map.invalidate()
+        } else if (selectedKey != lastSelectedKey) {
+          lastSelectedKey = selectedKey
+          validStores.forEach { store ->
+            markerMap[store.storeCode]?.icon =
+              if (store.storeCode in selectedStoreCodes) selectedPin else unselectedPin
+          }
+          map.invalidate()
         }
 
-        val currentKey = validStores.joinToString(",") { it.storeCode } + "|${userLocation?.first},${userLocation?.second}"
-        if ((validStores.isNotEmpty() || userLocation != null) && currentKey != lastCenteredKey) {
-          lastCenteredKey = currentKey
+        if ((validStores.isNotEmpty() || userLocation != null) && cameraKey != lastCameraKey) {
+          lastCameraKey = cameraKey
           if (userLocation != null) {
             map.controller.setZoom(14.0)
             map.controller.setCenter(GeoPoint(userLocation.first, userLocation.second))
@@ -132,7 +192,6 @@ fun StoreMapView(
             map.post { map.zoomToBoundingBox(box, true, 64) }
           }
         }
-        map.invalidate()
       },
     )
 
@@ -199,6 +258,17 @@ fun StoreMapView(
             ) {
               Text("Цены")
             }
+          }
+          TextButton(
+            onClick = {
+              val uri = Uri.parse(
+                "https://yandex.ru/maps/?pt=${store.longitude},${store.latitude}&z=17&l=map"
+              )
+              context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+            },
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+          ) {
+            Text("Открыть в Яндекс.Картах", style = MaterialTheme.typography.labelMedium)
           }
         }
       }

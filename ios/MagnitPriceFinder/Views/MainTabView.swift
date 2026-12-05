@@ -15,7 +15,7 @@ struct MainTabView: View {
 
       StoresTabView(selectedTab: $selectedTab)
         .tabItem {
-          Label("Магазины", systemImage: "storefront")
+          Label("Магазины", systemImage: "map.fill")
         }
         .tag(1)
 

@@ -141,6 +141,12 @@ struct StoresTabView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                     }
                   }
+
+                  if let ymUrl = URL(string: "https://yandex.ru/maps/?pt=\(store.longitude),\(store.latitude)&z=17&l=map") {
+                    Link("Открыть в Яндекс.Картах", destination: ymUrl)
+                      .font(.caption.weight(.semibold))
+                      .foregroundStyle(magnitRed)
+                  }
                 }
                 .padding(14)
                 .background(.ultraThickMaterial)
