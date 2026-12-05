@@ -10,6 +10,7 @@ import com.magnit.pricefinder.data.LocationHelper
 import com.magnit.pricefinder.data.MagnitApiClient
 import com.magnit.pricefinder.data.MagnitStore
 import com.magnit.pricefinder.data.ProductOffer
+import com.magnit.pricefinder.data.PyaterochkaService
 import com.magnit.pricefinder.data.StockStatus
 import com.magnit.pricefinder.data.distanceMeters
 import com.magnit.pricefinder.notifications.NotificationHelper
@@ -37,6 +38,8 @@ data class MainUiState(
   val isCheckingCartStock: Boolean = false,
   val cartStatusMessage: String? = null,
   val userLocation: Pair<Double, Double>? = null,
+  val isPyaterochkaConnected: Boolean = false,
+  val pyaterochkaSapCode: String = "3CRL",
 ) {
   val activeStores: List<MagnitStore>
     get() = when {
@@ -52,8 +55,14 @@ class MainScreenViewModel(
 
   private val api = MagnitApiClient()
   private val cartRepository = CartRepository.getInstance(application)
+  private val pyaterochka = PyaterochkaService.getInstance(application)
 
-  private val _uiState = MutableStateFlow(MainUiState())
+  private val _uiState = MutableStateFlow(
+    MainUiState(
+      isPyaterochkaConnected = pyaterochka.isConnected,
+      pyaterochkaSapCode = pyaterochka.sapCode,
+    )
+  )
   val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
   val cartItems: StateFlow<List<CartItem>> = cartRepository.items
@@ -167,7 +176,19 @@ class MainScreenViewModel(
         )
       }
       runCatching {
-        api.searchAcrossStores(term = term, stores = targetStores, limitPerStore = 20)
+        coroutineScope {
+          val magnitJob = async {
+            api.searchAcrossStores(term = term, stores = targetStores, limitPerStore = 20)
+          }
+          val pyaterochkaJob = if (pyaterochka.isConnected) {
+            async { pyaterochka.searchProducts(term = term, limit = 15).getOrElse { emptyList() } }
+          } else {
+            null
+          }
+          val magnitResults = magnitJob.await()
+          val fiveResults = pyaterochkaJob?.await().orEmpty()
+          magnitResults + fiveResults
+        }
       }.onSuccess { results ->
         _uiState.update {
           it.copy(
@@ -322,6 +343,21 @@ class MainScreenViewModel(
       _uiState.update { it.copy(userLocation = loc) }
       val city = api.defineCityByLocation(loc.first, loc.second).getOrElse { _uiState.value.locationQuery }
       loadStores(city)
+    }
+  }
+
+  fun savePyaterochkaSession(cookies: String, userAgent: String, sapCode: String) {
+    pyaterochka.saveSession(cookies, userAgent, sapCode)
+    _uiState.update {
+      it.copy(
+        isPyaterochkaConnected = pyaterochka.isConnected,
+        pyaterochkaSapCode = pyaterochka.sapCode,
+        cartStatusMessage = if (pyaterochka.isConnected) {
+          "Пятёрочка подключена (магазин ${pyaterochka.sapCode})"
+        } else {
+          "Cookies не получены — попробуйте войти на 5ka.ru"
+        },
+      )
     }
   }
 }

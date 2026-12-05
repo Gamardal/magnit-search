@@ -105,6 +105,7 @@ fun MainScreen(
   val syncError by viewModel.syncError.collectAsStateWithLifecycle()
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
   var showLocationDialog by rememberSaveable { mutableStateOf(false) }
+  var showPyaterochkaLogin by rememberSaveable { mutableStateOf(false) }
   val snackbarHostState = remember { SnackbarHostState() }
 
   LaunchedEffect(uiState.cartStatusMessage, selectedTab) {
@@ -211,6 +212,7 @@ fun MainScreen(
           onQuickSearch = { term -> viewModel.searchProducts(term) },
           onOpenStoresTab = { selectedTab = 1 },
           onClearSingleStore = viewModel::clearSingleStoreFilter,
+          onOpenPyaterochkaLogin = { showPyaterochkaLogin = true },
           onProductClick = { product -> viewModel.openProductDetails(product) },
           onAddCheapestToCart = { product ->
             product.offers.firstOrNull()?.let { viewModel.addToCart(it) }
@@ -271,6 +273,17 @@ fun MainScreen(
       },
     )
   }
+
+  if (showPyaterochkaLogin) {
+    PyaterochkaWebViewDialog(
+      initialSapCode = uiState.pyaterochkaSapCode,
+      onDismiss = { showPyaterochkaLogin = false },
+      onSessionCaptured = { cookies, ua, sap ->
+        showPyaterochkaLogin = false
+        viewModel.savePyaterochkaSession(cookies, ua, sap)
+      },
+    )
+  }
 }
 
 @Composable
@@ -281,6 +294,7 @@ private fun SearchProductsTab(
   onQuickSearch: (String) -> Unit,
   onOpenStoresTab: () -> Unit,
   onClearSingleStore: () -> Unit,
+  onOpenPyaterochkaLogin: () -> Unit,
   onProductClick: (AggregatedProduct) -> Unit,
   onAddCheapestToCart: (AggregatedProduct) -> Unit,
 ) {
@@ -366,6 +380,12 @@ private fun SearchProductsTab(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
+          TextButton(onClick = onOpenPyaterochkaLogin) {
+            Text(
+              text = if (uiState.isPyaterochkaConnected) "5ка ✓" else "5ка: Войти",
+              color = if (uiState.isPyaterochkaConnected) Color(0xFF2E7D32) else MaterialTheme.colorScheme.primary,
+            )
+          }
           TextButton(onClick = onOpenStoresTab) {
             Text("Выбрать")
           }

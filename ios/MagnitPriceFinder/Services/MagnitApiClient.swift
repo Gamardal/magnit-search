@@ -231,7 +231,7 @@ final class MagnitApiClient {
   }
 }
 
-private final class RussianTrustDelegate: NSObject, URLSessionDelegate {
+final class RussianTrustDelegate: NSObject, URLSessionDelegate {
   private lazy var customAnchors: [SecCertificate] = {
     ["russian_trusted_root_ca", "russian_trusted_sub_ca"].compactMap { name in
       guard
