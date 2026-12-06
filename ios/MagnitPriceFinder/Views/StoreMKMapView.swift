@@ -1,7 +1,5 @@
-import CoreLocation
+import MapKit
 import SwiftUI
-import UIKit
-import YandexMapsMobile
 
 struct StoreMKMapView: UIViewRepresentable {
   let stores: [MagnitStore]
@@ -13,156 +11,126 @@ struct StoreMKMapView: UIViewRepresentable {
     Coordinator(onSelectStore: onSelectStore)
   }
 
-  func makeUIView(context: Context) -> YMKMapView {
-    let mapView = YMKMapView(frame: .zero)!
-    mapView.mapWindow.map.move(
-      with: YMKCameraPosition(
-        target: YMKPoint(latitude: 55.7558, longitude: 37.6173),
-        zoom: 12,
-        azimuth: 0,
-        tilt: 0
-      )
-    )
+  func makeUIView(context: Context) -> MKMapView {
+    let mapView = MKMapView(frame: .zero)
+    mapView.delegate = context.coordinator
+    mapView.showsUserLocation = true
+    mapView.showsCompass = true
+    mapView.showsScale = true
+    mapView.pointOfInterestFilter = .excludingAll
     return mapView
   }
 
-  func updateUIView(_ mapView: YMKMapView, context: Context) {
+  func updateUIView(_ mapView: MKMapView, context: Context) {
     context.coordinator.onSelectStore = onSelectStore
-    let map = mapView.mapWindow.map
+    context.coordinator.selectedCodes = selectedStoreCodes
 
     let validStores = stores.filter { $0.latitude != 0 && $0.longitude != 0 }
     let storesKey = validStores.map(\.storeCode).joined(separator: ",")
     let selectedKey = selectedStoreCodes.sorted().joined(separator: ",")
     let userKey = userLocation.map { "\($0.latitude),\($0.longitude)" } ?? ""
-    let cameraKey = "\(storesKey)|\(userKey)"
 
     if context.coordinator.lastStoresKey != storesKey {
       context.coordinator.lastStoresKey = storesKey
-      context.coordinator.lastSelectedKey = selectedKey
-      map.mapObjects.clear()
-      context.coordinator.placemarks.removeAll()
+      let existing = mapView.annotations.filter { !($0 is MKUserLocation) }
+      mapView.removeAnnotations(existing)
+      let annotations = validStores.map { StoreAnnotation(store: $0) }
+      mapView.addAnnotations(annotations)
+    }
 
-      if let userLoc = userLocation {
-        let userMark = map.mapObjects.addPlacemark()
-        userMark.geometry = YMKPoint(latitude: userLoc.latitude, longitude: userLoc.longitude)
-        userMark.setIconWith(context.coordinator.userIcon)
-      }
-
-      for store in validStores {
-        let isSelected = selectedStoreCodes.contains(store.storeCode)
-        let placemark = map.mapObjects.addPlacemark()
-        placemark.geometry = YMKPoint(latitude: store.latitude, longitude: store.longitude)
-        placemark.setIconWith(isSelected ? context.coordinator.selectedIcon : context.coordinator.unselectedIcon)
-        placemark.userData = store
-        placemark.addTapListener(with: context.coordinator)
-        context.coordinator.placemarks[store.storeCode] = placemark
-      }
-    } else if context.coordinator.lastSelectedKey != selectedKey {
+    if context.coordinator.lastSelectedKey != selectedKey {
       context.coordinator.lastSelectedKey = selectedKey
-      for store in validStores {
-        let isSelected = selectedStoreCodes.contains(store.storeCode)
-        context.coordinator.placemarks[store.storeCode]?.setIconWith(
-          isSelected ? context.coordinator.selectedIcon : context.coordinator.unselectedIcon
-        )
+      for annotation in mapView.annotations {
+        guard let storeAnn = annotation as? StoreAnnotation,
+              let markerView = mapView.view(for: storeAnn) as? MKMarkerAnnotationView
+        else { continue }
+        let isSelected = selectedStoreCodes.contains(storeAnn.store.storeCode)
+        markerView.markerTintColor = isSelected ? UIColor(red: 0.90, green: 0.0, blue: 0.14, alpha: 1.0) : UIColor.systemGray
+        markerView.glyphImage = UIImage(systemName: isSelected ? "checkmark" : "cart")
+        markerView.displayPriority = isSelected ? .required : .defaultHigh
       }
     }
 
-    if (!validStores.isEmpty || userLocation != nil) && context.coordinator.lastCameraKey != cameraKey {
+    let cameraKey = "\(storesKey)|\(userKey)"
+    if context.coordinator.lastCameraKey != cameraKey {
       context.coordinator.lastCameraKey = cameraKey
-      fitMap(map, stores: validStores, userLocation: userLocation)
+      fitMap(mapView, stores: validStores, userLocation: userLocation)
     }
   }
 
-  private func fitMap(_ map: YMKMap, stores: [MagnitStore], userLocation: CLLocationCoordinate2D?) {
+  private func fitMap(_ mapView: MKMapView, stores: [MagnitStore], userLocation: CLLocationCoordinate2D?) {
     if let userLoc = userLocation {
-      map.move(
-        with: YMKCameraPosition(
-          target: YMKPoint(latitude: userLoc.latitude, longitude: userLoc.longitude),
-          zoom: 14,
-          azimuth: 0,
-          tilt: 0
-        ),
-        animation: YMKAnimation(type: .smooth, duration: 0.4),
-        cameraCallback: nil
+      let region = MKCoordinateRegion(
+        center: userLoc,
+        span: MKCoordinateSpan(latitudeDelta: 0.035, longitudeDelta: 0.035)
       )
+      mapView.setRegion(region, animated: true)
       return
     }
 
     guard !stores.isEmpty else { return }
     if stores.count == 1, let only = stores.first {
-      map.move(
-        with: YMKCameraPosition(
-          target: YMKPoint(latitude: only.latitude, longitude: only.longitude),
-          zoom: 15,
-          azimuth: 0,
-          tilt: 0
-        ),
-        animation: YMKAnimation(type: .smooth, duration: 0.4),
-        cameraCallback: nil
+      let region = MKCoordinateRegion(
+        center: CLLocationCoordinate2D(latitude: only.latitude, longitude: only.longitude),
+        span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)
       )
+      mapView.setRegion(region, animated: true)
       return
     }
 
-    let minLat = stores.map(\.latitude).min() ?? 55.75
-    let maxLat = stores.map(\.latitude).max() ?? 55.75
-    let minLon = stores.map(\.longitude).min() ?? 37.61
-    let maxLon = stores.map(\.longitude).max() ?? 37.61
-    let box = YMKBoundingBox(
-      southWest: YMKPoint(latitude: minLat - 0.005, longitude: minLon - 0.005),
-      northEast: YMKPoint(latitude: maxLat + 0.005, longitude: maxLon + 0.005)
-    )
-    let camPos = map.cameraPosition(with: YMKGeometry(boundingBox: box))
-    map.move(
-      with: YMKCameraPosition(
-        target: camPos.target,
-        zoom: max(3, camPos.zoom - 0.5),
-        azimuth: 0,
-        tilt: 0
-      ),
-      animation: YMKAnimation(type: .smooth, duration: 0.4),
-      cameraCallback: nil
-    )
+    var rect = MKMapRect.null
+    for store in stores {
+      let point = MKMapPoint(CLLocationCoordinate2D(latitude: store.latitude, longitude: store.longitude))
+      let pointRect = MKMapRect(x: point.x, y: point.y, width: 0.1, height: 0.1)
+      rect = rect.union(pointRect)
+    }
+    let padding = UIEdgeInsets(top: 48, left: 48, bottom: 140, right: 48)
+    mapView.setVisibleMapRect(rect, edgePadding: padding, animated: true)
   }
 
-  final class Coordinator: NSObject, YMKMapObjectTapListener {
+  final class StoreAnnotation: NSObject, MKAnnotation {
+    let store: MagnitStore
+    var coordinate: CLLocationCoordinate2D {
+      CLLocationCoordinate2D(latitude: store.latitude, longitude: store.longitude)
+    }
+    var title: String? { store.displayFormat }
+    var subtitle: String? { store.shortAddress }
+
+    init(store: MagnitStore) {
+      self.store = store
+    }
+  }
+
+  final class Coordinator: NSObject, MKMapViewDelegate {
     var onSelectStore: (MagnitStore) -> Void
-    var placemarks: [String: YMKPlacemarkMapObject] = [:]
+    var selectedCodes: Set<String> = []
     var lastStoresKey: String = ""
     var lastSelectedKey: String = ""
     var lastCameraKey: String = ""
-
-    lazy var selectedIcon: UIImage = Self.makePinImage(color: UIColor(red: 0.90, green: 0.0, blue: 0.14, alpha: 1), selected: true)
-    lazy var unselectedIcon: UIImage = Self.makePinImage(color: .systemGray, selected: false)
-    lazy var userIcon: UIImage = Self.makePinImage(color: .systemBlue, selected: true)
 
     init(onSelectStore: @escaping (MagnitStore) -> Void) {
       self.onSelectStore = onSelectStore
     }
 
-    func onMapObjectTap(with mapObject: YMKMapObject, point: YMKPoint) -> Bool {
-      guard let store = mapObject.userData as? MagnitStore else { return false }
-      Task { @MainActor in
-        self.onSelectStore(store)
-      }
-      return true
+    func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+      guard let storeAnn = annotation as? StoreAnnotation else { return nil }
+      let reuseId = "MagnitStorePin"
+      let view = (mapView.dequeueReusableAnnotationView(withIdentifier: reuseId) as? MKMarkerAnnotationView)
+        ?? MKMarkerAnnotationView(annotation: storeAnn, reuseIdentifier: reuseId)
+
+      view.annotation = storeAnn
+      view.canShowCallout = false
+      let isSelected = selectedCodes.contains(storeAnn.store.storeCode)
+      view.markerTintColor = isSelected ? UIColor(red: 0.90, green: 0.0, blue: 0.14, alpha: 1.0) : UIColor.systemGray
+      view.glyphImage = UIImage(systemName: isSelected ? "checkmark" : "cart")
+      view.displayPriority = isSelected ? .required : .defaultHigh
+      return view
     }
 
-    private static func makePinImage(color: UIColor, selected: Bool) -> UIImage {
-      let size = CGSize(width: 28, height: 28)
-      let renderer = UIGraphicsImageRenderer(size: size)
-      return renderer.image { ctx in
-        let cg = ctx.cgContext
-        cg.setFillColor(UIColor.white.cgColor)
-        cg.fillEllipse(in: CGRect(origin: .zero, size: size))
-
-        cg.setFillColor(color.cgColor)
-        cg.fillEllipse(in: CGRect(x: 3, y: 3, width: 22, height: 22))
-
-        if selected {
-          cg.setFillColor(UIColor.white.cgColor)
-          cg.fillEllipse(in: CGRect(x: 10, y: 10, width: 8, height: 8))
-        }
-      }
+    func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
+      guard let storeAnn = view.annotation as? StoreAnnotation else { return }
+      mapView.deselectAnnotation(storeAnn, animated: false)
+      onSelectStore(storeAnn.store)
     }
   }
 }

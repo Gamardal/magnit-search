@@ -19,7 +19,6 @@ import com.magnit.pricefinder.data.CartRepository
 import com.magnit.pricefinder.notifications.NotificationHelper
 import com.magnit.pricefinder.notifications.StockCheckWorker
 import com.magnit.pricefinder.ui.theme.Theme
-import com.yandex.mapkit.MapKitFactory
 
 class MainActivity : ComponentActivity() {
 
@@ -27,8 +26,6 @@ class MainActivity : ComponentActivity() {
     registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    MapKitFactory.setApiKey("4803dd4f-a3f7-49e4-84b2-d765eb15d165")
-    MapKitFactory.initialize(this)
     super.onCreate(savedInstanceState)
 
     NotificationHelper.ensureChannel(this)
@@ -47,16 +44,6 @@ class MainActivity : ComponentActivity() {
         }
       }
     }
-  }
-
-  override fun onStart() {
-    super.onStart()
-    MapKitFactory.getInstance().onStart()
-  }
-
-  override fun onStop() {
-    MapKitFactory.getInstance().onStop()
-    super.onStop()
   }
 
   override fun onNewIntent(intent: Intent) {

@@ -7,9 +7,6 @@ packages:
   Firebase:
     url: https://github.com/firebase/firebase-ios-sdk
     from: "11.0.0"
-  YandexMaps:
-    url: https://github.com/yandex/mapkit-ios-lite
-    from: "4.47.0"
 targets:
   MagnitPriceFinder:
     type: application
@@ -37,5 +34,3 @@ targets:
         product: FirebaseFirestore
       - package: Firebase
         product: FirebaseAuth
-      - package: YandexMaps
-        product: YandexMapsMobileLite
