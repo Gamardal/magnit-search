@@ -1,6 +1,7 @@
 package com.magnit.pricefinder.data
 
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
@@ -27,6 +28,9 @@ class FirebaseSyncManager(
 
     ensureAuthThen {
       val roomRef = db.collection("families").document(cleanCode)
+      auth.currentUser?.uid?.let { uid ->
+        roomRef.set(mapOf("members" to FieldValue.arrayUnion(uid)), SetOptions.merge())
+      }
 
       roomListener = roomRef.addSnapshotListener { snapshot, error ->
         if (error != null) {
@@ -142,7 +146,11 @@ class FirebaseSyncManager(
     if (cleanCode.isBlank()) return
     ensureAuthThen {
       val roomRef = db.collection("families").document(cleanCode)
-      roomRef.set(mapOf("assignees" to assignees), SetOptions.merge())
+      val payload = mutableMapOf<String, Any>("assignees" to assignees)
+      auth.currentUser?.uid?.let { uid ->
+        payload["members"] = FieldValue.arrayUnion(uid)
+      }
+      roomRef.set(payload, SetOptions.merge())
       items.forEach { item -> pushItem(cleanCode, item) }
     }
   }

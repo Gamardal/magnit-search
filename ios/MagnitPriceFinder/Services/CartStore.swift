@@ -264,6 +264,11 @@ final class CartStore: ObservableObject {
       guard let self else { return }
       let db = Firestore.firestore()
       let roomRef = db.collection("families").document(roomCode)
+#if canImport(FirebaseAuth)
+      if let uid = Auth.auth().currentUser?.uid {
+        roomRef.setData(["members": FieldValue.arrayUnion([uid])], merge: true)
+      }
+#endif
 
       self.roomListener = roomRef.addSnapshotListener { snapshot, error in
         if let error {
