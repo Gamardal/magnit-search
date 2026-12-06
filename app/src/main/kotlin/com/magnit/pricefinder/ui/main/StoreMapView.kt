@@ -5,7 +5,6 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,25 +45,16 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.magnit.pricefinder.data.MagnitStore
 import com.magnit.pricefinder.data.distanceMeters
 import com.magnit.pricefinder.data.formatDistance
-import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.XYTileSource
-import org.osmdroid.util.BoundingBox
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.Marker
-
-private val CartoVoyagerTiles = XYTileSource(
-  "CartoVoyager",
-  0,
-  19,
-  256,
-  ".png",
-  arrayOf(
-    "https://a.basemaps.cartocdn.com/rastertiles/voyager/",
-    "https://b.basemaps.cartocdn.com/rastertiles/voyager/",
-    "https://c.basemaps.cartocdn.com/rastertiles/voyager/",
-  ),
-)
+import com.yandex.mapkit.Animation
+import com.yandex.mapkit.geometry.BoundingBox
+import com.yandex.mapkit.geometry.Geometry
+import com.yandex.mapkit.geometry.Point
+import com.yandex.mapkit.map.CameraPosition
+import com.yandex.mapkit.map.MapObjectTapListener
+import com.yandex.mapkit.map.PlacemarkMapObject
+import com.yandex.mapkit.mapview.MapView
+import com.yandex.runtime.image.ImageProvider
+import java.lang.ref.WeakReference
 
 @Composable
 fun StoreMapView(
@@ -81,7 +71,8 @@ fun StoreMapView(
   var lastStoresKey by remember { mutableStateOf("") }
   var lastCameraKey by remember { mutableStateOf("") }
   var lastSelectedKey by remember { mutableStateOf("") }
-  val markerMap = remember { mutableMapOf<String, Marker>() }
+  val placemarkMap = remember { mutableMapOf<String, PlacemarkMapObject>() }
+  val tapListeners = remember { mutableListOf<MapObjectTapListener>() }
 
   val currentOnToggle by rememberUpdatedState(onToggleStore)
 
@@ -89,37 +80,35 @@ fun StoreMapView(
     stores.filter { it.latitude != 0.0 && it.longitude != 0.0 }
   }
 
-  val selectedPin = remember(context) { createPinDrawable(context, 0xFFE60023.toInt(), true) }
-  val unselectedPin = remember(context) { createPinDrawable(context, 0xFF757575.toInt(), false) }
-  val userPin = remember(context) { createPinDrawable(context, 0xFF1976D2.toInt(), true) }
+  val selectedIcon = remember(context) {
+    ImageProvider.fromBitmap(createPinBitmap(context, 0xFFE60023.toInt(), true))
+  }
+  val unselectedIcon = remember(context) {
+    ImageProvider.fromBitmap(createPinBitmap(context, 0xFF757575.toInt(), false))
+  }
+  val userIcon = remember(context) {
+    ImageProvider.fromBitmap(createPinBitmap(context, 0xFF1976D2.toInt(), true))
+  }
 
   val mapView = remember {
-    Configuration.getInstance().load(
-      context.applicationContext,
-      context.applicationContext.getSharedPreferences("osmdroid", Context.MODE_PRIVATE),
-    )
-    Configuration.getInstance().userAgentValue = context.packageName
     MapView(context).apply {
-      setTileSource(CartoVoyagerTiles)
-      setMultiTouchControls(true)
-      isTilesScaledToDpi = true
-      controller.setZoom(12.0)
-      controller.setCenter(GeoPoint(55.7558, 37.6173))
+      mapWindow.map.move(
+        CameraPosition(Point(55.7558, 37.6173), 12f, 0f, 0f)
+      )
     }
   }
 
   DisposableEffect(lifecycleOwner, mapView) {
     val observer = LifecycleEventObserver { _, event ->
       when (event) {
-        Lifecycle.Event.ON_RESUME -> mapView.onResume()
-        Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+        Lifecycle.Event.ON_START -> mapView.onStart()
+        Lifecycle.Event.ON_STOP -> mapView.onStop()
         else -> Unit
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose {
       lifecycleOwner.lifecycle.removeObserver(observer)
-      mapView.onDetach()
     }
   }
 
@@ -127,7 +116,8 @@ fun StoreMapView(
     AndroidView(
       factory = { mapView },
       modifier = Modifier.fillMaxSize(),
-      update = { map ->
+      update = { view ->
+        val map = view.mapWindow.map
         val storesKey = validStores.joinToString(",") { it.storeCode }
         val selectedKey = selectedStoreCodes.sorted().joinToString(",")
         val cameraKey = "$storesKey|${userLocation?.first},${userLocation?.second}"
@@ -135,62 +125,70 @@ fun StoreMapView(
         if (storesKey != lastStoresKey) {
           lastStoresKey = storesKey
           lastSelectedKey = selectedKey
-          map.overlays.clear()
-          markerMap.clear()
+          map.mapObjects.clear()
+          placemarkMap.clear()
+          tapListeners.clear()
 
           userLocation?.let { (uLat, uLon) ->
-            val userMarker = Marker(map).apply {
-              position = GeoPoint(uLat, uLon)
-              title = "Вы здесь"
-              icon = userPin
-              setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            map.mapObjects.addPlacemark().apply {
+              geometry = Point(uLat, uLon)
+              setIcon(userIcon)
             }
-            map.overlays.add(userMarker)
           }
 
           validStores.forEach { store ->
             val isSelected = store.storeCode in selectedStoreCodes
-            val marker = Marker(map).apply {
-              position = GeoPoint(store.latitude, store.longitude)
-              title = store.displayFormat
-              snippet = store.shortAddress
-              icon = if (isSelected) selectedPin else unselectedPin
-              setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-              setOnMarkerClickListener { _, _ ->
-                focusedStore = store
-                currentOnToggle(store.storeCode)
-                true
-              }
+            val placemark = map.mapObjects.addPlacemark().apply {
+              geometry = Point(store.latitude, store.longitude)
+              setIcon(if (isSelected) selectedIcon else unselectedIcon)
             }
-            markerMap[store.storeCode] = marker
-            map.overlays.add(marker)
+            val listener = MapObjectTapListener { _, _ ->
+              focusedStore = store
+              currentOnToggle(store.storeCode)
+              true
+            }
+            placemark.addTapListener(WeakReference(listener))
+            tapListeners.add(listener)
+            placemarkMap[store.storeCode] = placemark
           }
-          map.invalidate()
         } else if (selectedKey != lastSelectedKey) {
           lastSelectedKey = selectedKey
           validStores.forEach { store ->
-            markerMap[store.storeCode]?.icon =
-              if (store.storeCode in selectedStoreCodes) selectedPin else unselectedPin
+            val icon = if (store.storeCode in selectedStoreCodes) selectedIcon else unselectedIcon
+            placemarkMap[store.storeCode]?.setIcon(icon)
           }
-          map.invalidate()
         }
 
         if ((validStores.isNotEmpty() || userLocation != null) && cameraKey != lastCameraKey) {
           lastCameraKey = cameraKey
           if (userLocation != null) {
-            map.controller.setZoom(14.0)
-            map.controller.setCenter(GeoPoint(userLocation.first, userLocation.second))
+            map.move(
+              CameraPosition(Point(userLocation.first, userLocation.second), 14f, 0f, 0f),
+              Animation(Animation.Type.SMOOTH, 0.4f),
+              null,
+            )
           } else if (validStores.size == 1) {
             val s = validStores.first()
-            map.controller.setZoom(15.0)
-            map.controller.setCenter(GeoPoint(s.latitude, s.longitude))
+            map.move(
+              CameraPosition(Point(s.latitude, s.longitude), 15f, 0f, 0f),
+              Animation(Animation.Type.SMOOTH, 0.4f),
+              null,
+            )
           } else {
             val minLat = validStores.minOf { it.latitude }
             val maxLat = validStores.maxOf { it.latitude }
             val minLon = validStores.minOf { it.longitude }
             val maxLon = validStores.maxOf { it.longitude }
-            val box = BoundingBox(maxLat + 0.01, maxLon + 0.01, minLat - 0.01, minLon - 0.01)
-            map.post { map.zoomToBoundingBox(box, true, 64) }
+            val box = BoundingBox(
+              Point(minLat - 0.005, minLon - 0.005),
+              Point(maxLat + 0.005, maxLon + 0.005),
+            )
+            val camPos = map.cameraPosition(Geometry.fromBoundingBox(box))
+            map.move(
+              CameraPosition(camPos.target, (camPos.zoom - 0.5f).coerceAtLeast(3f), 0f, 0f),
+              Animation(Animation.Type.SMOOTH, 0.4f),
+              null,
+            )
           }
         }
       },
@@ -277,7 +275,7 @@ fun StoreMapView(
   }
 }
 
-private fun createPinDrawable(context: Context, fillColor: Int, selected: Boolean): BitmapDrawable {
+private fun createPinBitmap(context: Context, fillColor: Int, selected: Boolean): Bitmap {
   val density = context.resources.displayMetrics.density
   val size = (28 * density).toInt().coerceAtLeast(32)
   val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -304,5 +302,5 @@ private fun createPinDrawable(context: Context, fillColor: Int, selected: Boolea
     canvas.drawCircle(radius, radius, 4f * density, dotPaint)
   }
 
-  return BitmapDrawable(context.resources, bitmap)
+  return bitmap
 }
