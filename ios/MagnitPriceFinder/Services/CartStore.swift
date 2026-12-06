@@ -264,59 +264,72 @@ final class CartStore: ObservableObject {
       guard let self else { return }
       let db = Firestore.firestore()
       let roomRef = db.collection("families").document(roomCode)
+
+      let attachListeners = {
+        self.roomListener = roomRef.addSnapshotListener { snapshot, error in
+          if let error {
+            Task { @MainActor in self.syncError = error.localizedDescription }
+            return
+          }
+          let raw = snapshot?.data()?["assignees"] as? [String: String] ?? [:]
+          Task { @MainActor in
+            self.storeAssignees = raw
+            self.saveLocal()
+          }
+        }
+
+        self.itemsListener = roomRef.collection("items").addSnapshotListener { snapshot, error in
+          if let error {
+            Task { @MainActor in self.syncError = error.localizedDescription }
+            return
+          }
+          let remote: [CartItem] = snapshot?.documents.compactMap { doc in
+            let d = doc.data()
+            guard
+              let productId = d["productId"] as? String,
+              let productName = d["productName"] as? String,
+              let storeCode = d["storeCode"] as? String
+            else { return nil }
+            return CartItem(
+              productId: productId,
+              productName: productName,
+              imageUrl: (d["imageUrl"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+              storeCode: storeCode,
+              storeFormat: d["storeFormat"] as? String ?? "Магнит",
+              storeAddress: d["storeAddress"] as? String ?? "",
+              apiStoreType: d["apiStoreType"] as? String ?? "1",
+              apiCatalogType: d["apiCatalogType"] as? String ?? "1",
+              priceKopecks: (d["priceKopecks"] as? NSNumber)?.int64Value ?? 0,
+              quantity: max(1, (d["quantity"] as? NSNumber)?.intValue ?? 1),
+              isBought: d["isBought"] as? Bool ?? false,
+              isOutOfStock: d["isOutOfStock"] as? Bool ?? false,
+              availableStock: (d["availableStock"] as? NSNumber)?.intValue
+            )
+          } ?? []
+
+          Task { @MainActor in
+            self.items = remote.sorted { ($0.storeAddress + $0.productName) < ($1.storeAddress + $1.productName) }
+            self.saveLocal()
+            self.syncError = nil
+          }
+        }
+      }
+
 #if canImport(FirebaseAuth)
       if let uid = Auth.auth().currentUser?.uid {
-        roomRef.setData(["members": FieldValue.arrayUnion([uid])], merge: true)
+        roomRef.setData(["members": FieldValue.arrayUnion([uid])], merge: true) { err in
+          if let err {
+            Task { @MainActor in self.syncError = err.localizedDescription }
+            return
+          }
+          attachListeners()
+        }
+      } else {
+        attachListeners()
       }
+#else
+      attachListeners()
 #endif
-
-      self.roomListener = roomRef.addSnapshotListener { snapshot, error in
-        if let error {
-          Task { @MainActor in self.syncError = error.localizedDescription }
-          return
-        }
-        let raw = snapshot?.data()?["assignees"] as? [String: String] ?? [:]
-        Task { @MainActor in
-          self.storeAssignees = raw
-          self.saveLocal()
-        }
-      }
-
-      self.itemsListener = roomRef.collection("items").addSnapshotListener { snapshot, error in
-        if let error {
-          Task { @MainActor in self.syncError = error.localizedDescription }
-          return
-        }
-        let remote: [CartItem] = snapshot?.documents.compactMap { doc in
-          let d = doc.data()
-          guard
-            let productId = d["productId"] as? String,
-            let productName = d["productName"] as? String,
-            let storeCode = d["storeCode"] as? String
-          else { return nil }
-          return CartItem(
-            productId: productId,
-            productName: productName,
-            imageUrl: (d["imageUrl"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-            storeCode: storeCode,
-            storeFormat: d["storeFormat"] as? String ?? "Магнит",
-            storeAddress: d["storeAddress"] as? String ?? "",
-            apiStoreType: d["apiStoreType"] as? String ?? "1",
-            apiCatalogType: d["apiCatalogType"] as? String ?? "1",
-            priceKopecks: (d["priceKopecks"] as? NSNumber)?.int64Value ?? 0,
-            quantity: max(1, (d["quantity"] as? NSNumber)?.intValue ?? 1),
-            isBought: d["isBought"] as? Bool ?? false,
-            isOutOfStock: d["isOutOfStock"] as? Bool ?? false,
-            availableStock: (d["availableStock"] as? NSNumber)?.intValue
-          )
-        } ?? []
-
-        Task { @MainActor in
-          self.items = remote.sorted { ($0.storeAddress + $0.productName) < ($1.storeAddress + $1.productName) }
-          self.saveLocal()
-          self.syncError = nil
-        }
-      }
     }
 #endif
   }
@@ -387,7 +400,23 @@ final class CartStore: ObservableObject {
   }
 
   private func uploadLocalSnapshot(roomCode: String) {
-    pushAssigneesIfSynced()
-    items.forEach { pushItemIfSynced($0) }
+#if canImport(FirebaseFirestore)
+    guard isFirebaseConfigured else { return }
+    ensureFirebaseAuth {
+      var payload: [String: Any] = ["assignees": self.storeAssignees]
+#if canImport(FirebaseAuth)
+      if let uid = Auth.auth().currentUser?.uid {
+        payload["members"] = FieldValue.arrayUnion([uid])
+      }
+#endif
+      Firestore.firestore()
+        .collection("families").document(roomCode)
+        .setData(payload, merge: true) { err in
+          if err == nil {
+            self.items.forEach { self.pushItemIfSynced($0) }
+          }
+        }
+    }
+#endif
   }
 }

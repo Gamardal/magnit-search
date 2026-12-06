@@ -28,55 +28,62 @@ class FirebaseSyncManager(
 
     ensureAuthThen {
       val roomRef = db.collection("families").document(cleanCode)
-      auth.currentUser?.uid?.let { uid ->
-        roomRef.set(mapOf("members" to FieldValue.arrayUnion(uid)), SetOptions.merge())
-      }
-
-      roomListener = roomRef.addSnapshotListener { snapshot, error ->
-        if (error != null) {
-          onSyncError("Ошибка синхронизации комнаты: ${error.localizedMessage}")
-          return@addSnapshotListener
-        }
-        val rawMap = snapshot?.get("assignees") as? Map<*, *>
-        val assignees = rawMap
-          ?.entries
-          ?.mapNotNull { (k, v) ->
-            val key = k as? String
-            val value = v as? String
-            if (!key.isNullOrBlank() && !value.isNullOrBlank()) key to value else null
+      val uid = auth.currentUser?.uid
+      val attachListeners = {
+        roomListener = roomRef.addSnapshotListener { snapshot, error ->
+          if (error != null) {
+            onSyncError("Ошибка синхронизации комнаты: ${error.localizedMessage}")
+            return@addSnapshotListener
           }
-          ?.toMap()
-          ?: emptyMap()
-        onRemoteAssigneesChanged(assignees)
+          val rawMap = snapshot?.get("assignees") as? Map<*, *>
+          val assignees = rawMap
+            ?.entries
+            ?.mapNotNull { (k, v) ->
+              val key = k as? String
+              val value = v as? String
+              if (!key.isNullOrBlank() && !value.isNullOrBlank()) key to value else null
+            }
+            ?.toMap()
+            ?: emptyMap()
+          onRemoteAssigneesChanged(assignees)
+        }
+
+        itemsListener = roomRef.collection("items").addSnapshotListener { snapshot, error ->
+          if (error != null) {
+            onSyncError("Ошибка загрузки списка: ${error.localizedMessage}")
+            return@addSnapshotListener
+          }
+          val list = snapshot?.documents?.mapNotNull { doc ->
+            val productId = doc.getString("productId") ?: return@mapNotNull null
+            val productName = doc.getString("productName") ?: return@mapNotNull null
+            val storeCode = doc.getString("storeCode") ?: return@mapNotNull null
+            CartItem(
+              productId = productId,
+              productName = productName,
+              imageUrl = doc.getString("imageUrl")?.takeIf { it.isNotBlank() },
+              storeCode = storeCode,
+              storeFormat = doc.getString("storeFormat") ?: "Магнит",
+              storeAddress = doc.getString("storeAddress") ?: "",
+              apiStoreType = doc.getString("apiStoreType") ?: "1",
+              apiCatalogType = doc.getString("apiCatalogType") ?: "1",
+              priceKopecks = doc.getLong("priceKopecks") ?: 0L,
+              quantity = (doc.getLong("quantity") ?: 1L).toInt().coerceAtLeast(1),
+              isBought = doc.getBoolean("isBought") ?: false,
+              isOutOfStock = doc.getBoolean("isOutOfStock") ?: false,
+              availableStock = doc.getLong("availableStock")?.toInt(),
+            )
+          } ?: emptyList()
+
+          onRemoteItemsChanged(list.sortedBy { it.storeAddress + it.productName })
+        }
       }
 
-      itemsListener = roomRef.collection("items").addSnapshotListener { snapshot, error ->
-        if (error != null) {
-          onSyncError("Ошибка загрузки списка: ${error.localizedMessage}")
-          return@addSnapshotListener
-        }
-        val list = snapshot?.documents?.mapNotNull { doc ->
-          val productId = doc.getString("productId") ?: return@mapNotNull null
-          val productName = doc.getString("productName") ?: return@mapNotNull null
-          val storeCode = doc.getString("storeCode") ?: return@mapNotNull null
-          CartItem(
-            productId = productId,
-            productName = productName,
-            imageUrl = doc.getString("imageUrl")?.takeIf { it.isNotBlank() },
-            storeCode = storeCode,
-            storeFormat = doc.getString("storeFormat") ?: "Магнит",
-            storeAddress = doc.getString("storeAddress") ?: "",
-            apiStoreType = doc.getString("apiStoreType") ?: "1",
-            apiCatalogType = doc.getString("apiCatalogType") ?: "1",
-            priceKopecks = doc.getLong("priceKopecks") ?: 0L,
-            quantity = (doc.getLong("quantity") ?: 1L).toInt().coerceAtLeast(1),
-            isBought = doc.getBoolean("isBought") ?: false,
-            isOutOfStock = doc.getBoolean("isOutOfStock") ?: false,
-            availableStock = doc.getLong("availableStock")?.toInt(),
-          )
-        } ?: emptyList()
-
-        onRemoteItemsChanged(list.sortedBy { it.storeAddress + it.productName })
+      if (uid != null) {
+        roomRef.set(mapOf("members" to FieldValue.arrayUnion(uid)), SetOptions.merge())
+          .addOnSuccessListener { attachListeners() }
+          .addOnFailureListener { e -> onSyncError("Ошибка входа в комнату: ${e.localizedMessage}") }
+      } else {
+        attachListeners()
       }
     }
   }
@@ -151,7 +158,10 @@ class FirebaseSyncManager(
         payload["members"] = FieldValue.arrayUnion(uid)
       }
       roomRef.set(payload, SetOptions.merge())
-      items.forEach { item -> pushItem(cleanCode, item) }
+        .addOnSuccessListener {
+          items.forEach { item -> pushItem(cleanCode, item) }
+        }
+        .addOnFailureListener { e -> onSyncError("Ошибка загрузки комнаты: ${e.localizedMessage}") }
     }
   }
 
