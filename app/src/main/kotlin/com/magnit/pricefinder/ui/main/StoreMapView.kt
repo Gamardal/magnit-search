@@ -54,6 +54,7 @@ import com.yandex.mapkit.map.MapObjectTapListener
 import com.yandex.mapkit.map.PlacemarkMapObject
 import com.yandex.mapkit.mapview.MapView
 import com.yandex.runtime.image.ImageProvider
+import java.lang.ref.WeakReference
 
 @Composable
 fun StoreMapView(
@@ -146,7 +147,7 @@ fun StoreMapView(
               currentOnToggle(store.storeCode)
               true
             }
-            placemark.addTapListener(listener)
+            placemark.addTapListener(WeakReference(listener))
             tapListeners.add(listener)
             placemarkMap[store.storeCode] = placemark
           }
