@@ -38,6 +38,16 @@ struct CartTabView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
 
+            if let syncErr = cartStore.syncError {
+              Text("Ошибка синхронизации: \(syncErr)")
+                .font(.caption)
+                .foregroundStyle(.red)
+                .padding(10)
+                .frame(maxWidth: .infinity)
+                .background(Color.red.opacity(0.1))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+
             // Family Room Card
             VStack(alignment: .leading, spacing: 8) {
               if let code = cartStore.familyRoomCode {
